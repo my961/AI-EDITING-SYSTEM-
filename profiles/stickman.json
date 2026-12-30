@@ -1,0 +1,14 @@
+{
+  "profile": "stickman",
+  "speed": 1.0,
+  "mirror": true,
+  "brightness": 0.04,
+  "contrast": 1.12,
+  "saturation": 1.08,
+  "watermark_box": null,
+  "tts_text": "የዛሬው አጭር ታሪክ በዚህ መልኩ ይጀምራል።",
+  "tts_voice": "en-US-GuyNeural",
+  "bgm": "assets/bg_music.mp3",
+  "bgm_volume": 0.12,
+  "scenes": []
+}
