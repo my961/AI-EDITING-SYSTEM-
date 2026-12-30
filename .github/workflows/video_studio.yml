@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Direct MP4 / YouTube / TikTok / Instagram URL (leave empty to use raw/input.mp4)"
+        description: "Direct MP4 / non-YouTube URL or Telegram file download URL (leave empty to use raw/input.mp4)"
+        required: false
+        default: ""
+      telegram_file_id:
+        description: "Optional Telegram Bot file_id (overrides video_url when set)"
         required: false
         default: ""
       profile:
@@ -24,6 +28,8 @@ on:
         options:
           - short
           - long
+  repository_dispatch:
+    types: [telegram_video]
 
 jobs:
   render:
@@ -36,47 +42,76 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+
+      - name: Resolve dispatch payload
+        id: meta
+        env:
+          EVENT_PROFILE: ${{ github.event.client_payload.profile }}
+          EVENT_FORMAT: ${{ github.event.client_payload.format }}
+          EVENT_FILE_ID: ${{ github.event.client_payload.telegram_file_id }}
+          EVENT_URL: ${{ github.event.client_payload.video_url }}
+          INPUT_PROFILE: ${{ inputs.profile }}
+          INPUT_FORMAT: ${{ inputs.format }}
+          INPUT_FILE_ID: ${{ inputs.telegram_file_id }}
+          INPUT_URL: ${{ inputs.video_url }}
+        run: |
+          PROFILE="${EVENT_PROFILE:-${INPUT_PROFILE:-stickman}}"
+          FORMAT="${EVENT_FORMAT:-${INPUT_FORMAT:-short}}"
+          FILE_ID="${EVENT_FILE_ID:-${INPUT_FILE_ID:-}}"
+          VIDEO_URL="${EVENT_URL:-${INPUT_URL:-}}"
+          echo "profile=$PROFILE" >> "$GITHUB_OUTPUT"
+          echo "format=$FORMAT" >> "$GITHUB_OUTPUT"
+          echo "telegram_file_id=$FILE_ID" >> "$GITHUB_OUTPUT"
+          echo "video_url=$VIDEO_URL" >> "$GITHUB_OUTPUT"
+
       - name: Install yt-dlp & dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          sudo apt-get update && sudo apt-get install -y ffmpeg jq curl
           pip install -U edge-tts yt-dlp
-      - name: Download input video (Direct URL / YouTube / TikTok / Instagram)
-        if: ${{ inputs.video_url != '' }}
+
+      - name: Download input video (Telegram file_id / Direct URL)
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
-          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_FILE_ID: ${{ steps.meta.outputs.telegram_file_id }}
+          VIDEO_URL: ${{ steps.meta.outputs.video_url }}
         run: |
           mkdir -p raw
-          if [ -n "$COOKIES_B64" ]; then
-            echo "$COOKIES_B64" | base64 -d > raw/cookies.txt
-            COOKIE_ARGS="--cookies raw/cookies.txt"
-          else
-            COOKIE_ARGS=""
+          if [ -n "$TELEGRAM_FILE_ID" ]; then
+            FILE_PATH=$(curl -sf "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getFile?file_id=${TELEGRAM_FILE_ID}" | jq -r '.result.file_path // empty')
+            if [ -z "$FILE_PATH" ]; then
+              echo "Failed to resolve Telegram file_path (check size <= 20MB and bot token)"
+              exit 1
+            fi
+            curl -sfL "https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${FILE_PATH}" -o raw/input.mp4
+          elif [ -n "$VIDEO_URL" ]; then
+            if echo "$VIDEO_URL" | grep -qE '^https?://.*\.(mp4|webm|mov)(\?.*)?$'; then
+              curl -fL "$VIDEO_URL" -o raw/input.mp4
+            else
+              yt-dlp --no-playlist -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b" --merge-output-format mp4 "$VIDEO_URL" -o raw/input.mp4
+            fi
           fi
 
-          if echo "$VIDEO_URL" | grep -qE '^https?://.*\.(mp4|webm|mov)(\?.*)?$'; then
-            curl -fL "$VIDEO_URL" -o raw/input.mp4 || yt-dlp $COOKIE_ARGS --js-runtimes node -f "bv*+ba/b" --merge-output-format mp4 "$VIDEO_URL" -o raw/input.mp4
-          else
-            yt-dlp $COOKIE_ARGS --js-runtimes node --no-playlist -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b" --merge-output-format mp4 "$VIDEO_URL" -o raw/input.mp4
-          fi
       - name: Ensure fallback input exists
         run: |
           if [ ! -f raw/input.mp4 ]; then
-            echo "Missing raw/input.mp4 and no video_url provided"
+            echo "Missing raw/input.mp4, telegram_file_id, and video_url"
             exit 1
           fi
+
       - name: Render video
         run: |
           python scripts/studio_edit.py \
-            --profile profiles/${{ inputs.profile }}.json \
-            --format ${{ inputs.format }} \
+            --profile profiles/${{ steps.meta.outputs.profile }}.json \
+            --format ${{ steps.meta.outputs.format }} \
             --input raw/input.mp4 \
-            --output out/${{ inputs.profile }}_${{ inputs.format }}.mp4
+            --output out/${{ steps.meta.outputs.profile }}_${{ steps.meta.outputs.format }}.mp4
+
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.profile }}-${{ inputs.format }}
+          name: ${{ steps.meta.outputs.profile }}-${{ steps.meta.outputs.format }}
           path: out/*.mp4
           retention-days: 7
+
       - name: Publish video & copyable metadata to Telegram
         if: success()
         env:
@@ -85,7 +120,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python scripts/telegram_publish.py \
-            --video out/${{ inputs.profile }}_${{ inputs.format }}.mp4 \
-            --profile ${{ inputs.profile }} \
-            --format ${{ inputs.format }} \
-            --profile-json profiles/${{ inputs.profile }}.json
+            --video out/${{ steps.meta.outputs.profile }}_${{ steps.meta.outputs.format }}.mp4 \
+            --profile ${{ steps.meta.outputs.profile }} \
+            --format ${{ steps.meta.outputs.format }} \
+            --profile-json profiles/${{ steps.meta.outputs.profile }}.json
