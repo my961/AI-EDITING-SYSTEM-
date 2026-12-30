@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Direct MP4 URL (leave empty to use raw/input.mp4)"
+        description: "Direct MP4 / YouTube / TikTok / Instagram URL (leave empty to use raw/input.mp4)"
         required: false
         default: ""
       profile:
@@ -33,15 +33,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install FFmpeg & edge-tts
+      - name: Install yt-dlp & dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
-          pip install edge-tts
-      - name: Download input video if URL provided
+          pip install -U edge-tts yt-dlp
+      - name: Download input video (Direct URL / YouTube / TikTok / Instagram)
         if: ${{ inputs.video_url != '' }}
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+          COOKIES_B64: ${{ secrets.COOKIES_B64 }}
         run: |
           mkdir -p raw
-          curl -fL "${{ inputs.video_url }}" -o raw/input.mp4
+          if [ -n "$COOKIES_B64" ]; then
+            echo "$COOKIES_B64" | base64 -d > raw/cookies.txt
+            COOKIE_ARGS="--cookies raw/cookies.txt"
+          else
+            COOKIE_ARGS=""
+          fi
+
+          if echo "$VIDEO_URL" | grep -qE '^https?://.*\.(mp4|webm|mov)(\?.*)?$'; then
+            curl -fL "$VIDEO_URL" -o raw/input.mp4 || yt-dlp $COOKIE_ARGS -f "bv*+ba/b" --merge-output-format mp4 "$VIDEO_URL" -o raw/input.mp4
+          else
+            yt-dlp $COOKIE_ARGS --no-playlist -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b" --merge-output-format mp4 "$VIDEO_URL" -o raw/input.mp4
+          fi
       - name: Ensure fallback input exists
         run: |
           if [ ! -f raw/input.mp4 ]; then
