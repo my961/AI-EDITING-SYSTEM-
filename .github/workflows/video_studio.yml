@@ -77,3 +77,15 @@ jobs:
           name: ${{ inputs.profile }}-${{ inputs.format }}
           path: out/*.mp4
           retention-days: 7
+      - name: Publish video & copyable metadata to Telegram
+        if: success()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python scripts/telegram_publish.py \
+            --video out/${{ inputs.profile }}_${{ inputs.format }}.mp4 \
+            --profile ${{ inputs.profile }} \
+            --format ${{ inputs.format }} \
+            --profile-json profiles/${{ inputs.profile }}.json
