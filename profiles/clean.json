@@ -1,0 +1,14 @@
+{
+  "profile": "clean",
+  "speed": 1.05,
+  "mirror": true,
+  "brightness": 0.02,
+  "contrast": 1.08,
+  "saturation": 1.06,
+  "watermark_box": null,
+  "tts_text": "",
+  "tts_voice": "en-US-GuyNeural",
+  "bgm": "assets/bg_music.mp3",
+  "bgm_volume": 0.12,
+  "scenes": []
+}
